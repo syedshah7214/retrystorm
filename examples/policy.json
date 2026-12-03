@@ -1,0 +1,14 @@
+{
+  "client_rps": 300,
+  "fault": {"capacity_factor": 0.35, "start_s": 60, "duration_s": 30},
+  "tiers": [
+    {"name": "edge-api", "capacity_rps": 2500, "base_ms": 10, "max_queue_s": 2},
+    {"name": "checkout", "capacity_rps": 1500, "base_ms": 25, "max_queue_s": 2},
+    {"name": "inventory-db", "capacity_rps": 650, "base_ms": 15, "max_queue_s": 2}
+  ],
+  "edges": [
+    {"timeout_ms": 3000, "retries": 2, "backoff_ms": 500, "jitter": true},
+    {"timeout_ms": 1000, "retries": 3, "backoff_ms": 100, "jitter": true, "budget_ratio": 0.1, "breaker": true},
+    {"timeout_ms": 1000, "retries": 3, "backoff_ms": 100, "jitter": true, "budget_ratio": 0.1, "breaker": true}
+  ]
+}

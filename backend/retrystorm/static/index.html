@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RetryStorm — retries, timeouts and circuit breakers under a bad day</title>
+<style>
+:root{--bg:#0a0607;--panel:#140c0e;--panel2:#1c1013;--line:#2e1a1e;--ink:#f6e9ea;--mute:#a88d91;--red:#ef4444;--crimson:#b91c1c;--amber:#f59e0b;--green:#34d399;--rose:#fb7185}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(1200px 500px at 80% -10%,#3b0a10 0%,transparent 60%),var(--bg);color:var(--ink);font:15px/1.5 "Inter","Segoe UI",system-ui,sans-serif;min-height:100vh}
+.wrap{max-width:1400px;margin:0 auto;padding:28px 32px 60px}
+.hero{display:grid;grid-template-columns:1.2fr 1fr;gap:28px;align-items:end}
+.brand{font:900 15px/1 "Inter",sans-serif;letter-spacing:.35em;color:var(--red)}
+h1{font:800 44px/1.05 "Inter","Segoe UI",sans-serif;letter-spacing:-.02em;margin:10px 0 10px}
+h1 em{font-style:normal;color:var(--red);text-shadow:0 0 30px rgba(239,68,68,.45)}
+.lead{color:var(--mute);margin:0;max-width:640px}
+.ctrl{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px 18px;display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px 16px;align-items:end}
+.ctrl label{font-size:12px;color:var(--mute);text-transform:uppercase;letter-spacing:.08em;display:grid;gap:6px}
+.ctrl b{color:var(--ink);font-weight:700;letter-spacing:0;text-transform:none;font-size:15px}
+input[type=range]{accent-color:var(--red);width:100%}
+button{font:700 14px Inter,sans-serif;border-radius:10px;border:1px solid var(--crimson);background:var(--crimson);color:#fff;padding:10px 16px;cursor:pointer;letter-spacing:.04em}
+button.ghost{background:transparent;color:var(--ink);border-color:var(--line)}
+.topo{display:flex;align-items:center;gap:0;margin:26px 0 8px;flex-wrap:wrap}
+.node{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:10px 14px;min-width:150px}
+.node small{display:block;color:var(--mute);font-size:12px}
+.node.fault{border-color:var(--amber);box-shadow:0 0 0 1px var(--amber) inset,0 0 26px -6px var(--amber)}
+.arrow{flex:1;min-width:70px;text-align:center;color:var(--mute);font:600 12px ui-monospace,Consolas,monospace;position:relative;padding:0 6px}
+.arrow:before{content:"";position:absolute;left:6px;right:6px;top:50%;height:2px;background:linear-gradient(90deg,var(--line),var(--red))}
+.arrow span{position:relative;background:var(--bg);padding:2px 8px;border-radius:6px;border:1px solid var(--line)}
+.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-top:18px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px 16px;cursor:pointer;transition:.15s;position:relative;overflow:hidden}
+.card:hover{border-color:#5a2a31}
+.card.sel{border-color:var(--red);box-shadow:0 0 0 1px var(--red) inset,0 10px 40px -18px var(--red)}
+.card h3{margin:0;font-size:16px}
+.card p{margin:2px 0 10px;color:var(--mute);font-size:12.5px;min-height:36px}
+.verdict{display:inline-block;font:800 11px Inter,sans-serif;letter-spacing:.12em;padding:4px 9px;border-radius:999px}
+.verdict.bad{background:rgba(239,68,68,.15);color:var(--red);border:1px solid rgba(239,68,68,.5);animation:pulse 1.6s infinite}
+.verdict.good{background:rgba(52,211,153,.12);color:var(--green);border:1px solid rgba(52,211,153,.45)}
+@keyframes pulse{50%{box-shadow:0 0 0 6px rgba(239,68,68,0)}0%{box-shadow:0 0 0 0 rgba(239,68,68,.45)}}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}
+.stats div{background:var(--panel2);border-radius:8px;padding:6px 8px}
+.stats b{display:block;font:800 18px Inter,sans-serif}
+.stats span{font-size:11px;color:var(--mute);text-transform:uppercase;letter-spacing:.06em}
+.spark{margin-top:8px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:18px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px 18px}
+.panel h2{margin:0 0 2px;font-size:13px;letter-spacing:.14em;text-transform:uppercase;color:var(--rose)}
+.panel .sub{color:var(--mute);font-size:13px;margin:0 0 8px}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--mute)}
+.legend i{display:inline-block;width:16px;height:3px;vertical-align:middle;margin-right:6px}
+.find{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.find li{border-left:3px solid var(--red);background:var(--panel2);padding:8px 12px;border-radius:0 8px 8px 0}
+.find li b{color:var(--red);font:800 11px ui-monospace,Consolas,monospace;letter-spacing:.08em;display:block}
+.find li.ok{border-color:var(--green)}.find li.ok b{color:var(--green)}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{padding:7px 6px;border-bottom:1px solid var(--line);text-align:left}
+th{color:var(--mute);font-weight:600;font-size:11.5px;text-transform:uppercase;letter-spacing:.06em}
+td input[type=number]{width:74px;background:var(--panel2);border:1px solid var(--line);color:var(--ink);border-radius:6px;padding:4px 6px;font:inherit}
+td input[type=checkbox]{accent-color:var(--red);width:16px;height:16px}
+.chart{width:100%;height:auto;display:block}
+.chart .grid{stroke:#2a181c}.chart .tick{fill:#9b7f84;font-size:11px}
+.lesson{margin-top:18px;padding:14px 18px;border:1px dashed #5a2a31;border-radius:14px;color:var(--mute)}
+.lesson b{color:var(--ink)}
+footer{color:var(--mute);font-size:12.5px;margin-top:26px}
+footer a{color:var(--rose)}
+@media (max-width:1000px){.hero,.grid{grid-template-columns:1fr}.cards{grid-template-columns:1fr 1fr}.ctrl{grid-template-columns:1fr 1fr}}
+@media (max-width:560px){.wrap{padding:18px 14px}.cards{grid-template-columns:1fr}h1{font-size:32px}.topo{flex-direction:column;align-items:stretch}.arrow{padding:10px 0}.arrow:before{display:none}.panel{overflow-x:auto}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <section class="hero">
+    <div>
+      <div class="brand">⚡ RETRYSTORM</div>
+      <h1>Your retries are a <em>DDoS</em> waiting for a bad day.</h1>
+      <p class="lead">A 30-second database slowdown, four retry policies, one fluid-queue simulation of the whole call chain. Watch retries multiply across layers, queues fill past every timeout, and some systems never come back.</p>
+    </div>
+    <div class="ctrl">
+      <label>DB capacity in fault <b id="capv">35 %</b><input type="range" id="cap" min="10" max="90" step="5" value="35"></label>
+      <label>Fault duration <b id="durv">30 s</b><input type="range" id="dur" min="5" max="90" step="5" value="30"></label>
+      <label>Client traffic <b id="rpsv">300 rps</b><input type="range" id="rps" min="100" max="600" step="50" value="300"></label>
+      <button id="run" style="grid-column:1/-1">Run the storm</button>
+    </div>
+  </section>
+
+  <div class="topo" id="topo"></div>
+  <section class="cards" id="cards"></section>
+
+  <section class="grid">
+    <div class="panel"><h2>Client success rate</h2><p class="sub" id="succsub"></p><div id="succ"></div>
+      <div class="legend"><span><i style="background:#f59e0b;height:10px;opacity:.5"></i>fault window</span><span><i style="background:#ef4444"></i>selected policy</span><span><i style="background:#6b5559"></i>best policy</span></div></div>
+    <div class="panel"><h2>Load on each tier</h2><p class="sub">Requests per second actually sent, including every retry. Client sends a flat <span id="rpsl">300</span> rps.</p><div id="load"></div>
+      <div class="legend" id="loadleg"></div></div>
+  </section>
+
+  <section class="grid">
+    <div class="panel"><h2>What happened</h2><p class="sub" id="pname"></p><ul class="find" id="find"></ul></div>
+    <div class="panel"><h2>Build your own policy</h2><p class="sub">Edit the caller's policy on each hop and simulate it against the same fault.</p>
+      <table><thead><tr><th>Caller → callee</th><th>Timeout ms</th><th>Retries</th><th>Backoff ms</th><th>Jitter</th><th>Budget</th><th>Breaker</th></tr></thead><tbody id="edit"></tbody></table>
+      <div style="display:flex;gap:10px;margin-top:12px"><button id="custom">Simulate my policy</button><button class="ghost" id="copy">Start from selected</button></div></div>
+  </section>
+
+  <div class="lesson"><b>The lesson:</b> backoff and jitter spread retries out, but they do not reduce how much work a failing system receives. What saves you is limiting retries (<b>retry budgets</b>), failing fast (<b>circuit breakers</b>), retrying at <b>one layer only</b>, and timeouts that shrink as you go deeper.</div>
+  <footer>RetryStorm · fluid queueing model in 100 ms ticks · per-attempt retry tracking · API docs at <a href="/docs">/docs</a> · numbers come from the simulation, not from a real system</footer>
+</div>
+<script>
+/* Tiny dependency-free SVG charts shared by the dashboards. */
+const Charts = (() => {
+  const NS = "http://www.w3.org/2000/svg";
+  const el = (tag, attrs = {}, parent) => { const e = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); if (parent) parent.appendChild(e); return e; };
+  const nice = (v) => { if (!isFinite(v) || v === 0) return 1; const p = Math.pow(10, Math.floor(Math.log10(Math.abs(v)))); const f = v / p; return (f <= 1 ? 1 : f <= 1.5 ? 1.5 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 3 ? 3 : f <= 4 ? 4 : f <= 5 ? 5 : f <= 6 ? 6 : f <= 8 ? 8 : 10) * p; };
+  const fmt = (v) => Math.abs(v) >= 1e6 ? (v / 1e6).toFixed(1) + "M" : Math.abs(v) >= 1e3 ? (v / 1e3).toFixed(1) + "k" : Math.abs(v) >= 10 ? v.toFixed(0) : +v.toFixed(2) + "";
+  function frame(host, { width = 640, height = 220, pad = { l: 44, r: 12, t: 12, b: 26 } } = {}) {
+    host.innerHTML = "";
+    const svg = el("svg", { viewBox: `0 0 ${width} ${height}`, class: "chart", role: "img" }, host);
+    return { svg, width, height, pad, iw: width - pad.l - pad.r, ih: height - pad.t - pad.b };
+  }
+  function axes(f, yMin, yMax, labels, opts = {}) {
+    const g = el("g", { class: "axes" }, f.svg);
+    for (let i = 0; i <= 4; i++) {
+      const v = yMin + ((yMax - yMin) * i) / 4, y = f.pad.t + f.ih - (f.ih * i) / 4;
+      el("line", { x1: f.pad.l, x2: f.pad.l + f.iw, y1: y, y2: y, class: "grid" }, g);
+      el("text", { x: f.pad.l - 6, y: y + 4, "text-anchor": "end", class: "tick" }, g).textContent = (opts.yFmt || fmt)(v);
+    }
+    const n = labels.length, step = Math.max(1, Math.ceil(n / (opts.xTicks || 6)));
+    labels.forEach((l, i) => { if (i % step) return; const x = f.pad.l + (n <= 1 ? 0 : (f.iw * i) / (n - 1)); el("text", { x, y: f.height - 6, "text-anchor": "middle", class: "tick" }, g).textContent = l; });
+  }
+  /** series: [{name, values, color, area?, dash?}] ; marks: [{index, color, label}] ; bands: [{from,to,color}] */
+  function line(host, { labels, series, yMin, yMax, marks = [], bands = [], thresholds = [], ...opts }) {
+    const f = frame(host, opts);
+    const all = series.flatMap((s) => s.values.filter((v) => v != null && isFinite(v))).concat(thresholds.map((t) => t.value));
+    let lo = yMin ?? Math.min(0, ...all), hi = yMax ?? nice(Math.max(...all, 1) * 1.08);
+    if (hi <= lo) hi = lo + 1;
+    const n = labels.length;
+    const X = (i) => f.pad.l + (n <= 1 ? 0 : (f.iw * i) / (n - 1));
+    const Y = (v) => f.pad.t + f.ih - ((v - lo) / (hi - lo)) * f.ih;
+    bands.forEach((b) => el("rect", { x: X(b.from), y: f.pad.t, width: Math.max(2, X(b.to) - X(b.from)), height: f.ih, fill: b.color, class: "band" }, f.svg));
+    axes(f, lo, hi, labels, opts);
+    thresholds.forEach((t) => { el("line", { x1: f.pad.l, x2: f.pad.l + f.iw, y1: Y(t.value), y2: Y(t.value), stroke: t.color, "stroke-dasharray": "5 4", class: "thr" }, f.svg); if (t.label) el("text", { x: f.pad.l + f.iw - 4, y: Y(t.value) - 5, "text-anchor": "end", class: "tick", fill: t.color }, f.svg).textContent = t.label; });
+    series.forEach((s) => {
+      let d = "", started = false;
+      s.values.forEach((v, i) => { if (v == null || !isFinite(v)) { started = false; return; } d += `${started ? "L" : "M"}${X(i).toFixed(1)},${Y(v).toFixed(1)}`; started = true; });
+      if (s.area && d) { const idx = s.values.map((v, i) => (v == null ? -1 : i)).filter((i) => i >= 0); el("path", { d: `${d}L${X(idx[idx.length - 1])},${Y(lo)}L${X(idx[0])},${Y(lo)}Z`, fill: s.color, opacity: 0.14 }, f.svg); }
+      el("path", { d, fill: "none", stroke: s.color, "stroke-width": s.width || 2, "stroke-dasharray": s.dash || "", "stroke-linejoin": "round", "stroke-linecap": "round" }, f.svg);
+    });
+    marks.forEach((m) => { el("line", { x1: X(m.index), x2: X(m.index), y1: f.pad.t, y2: f.pad.t + f.ih, stroke: m.color, "stroke-width": 1.5, "stroke-dasharray": "3 3" }, f.svg); if (m.label) el("text", { x: X(m.index) + 4, y: f.pad.t + 12, class: "tick", fill: m.color }, f.svg).textContent = m.label; });
+    return f.svg;
+  }
+  /** bars: [{label, value, color}] horizontal */
+  function hbars(host, bars, { width = 520, row = 26, labelW = 170, valueFmt = fmt } = {}) {
+    const height = bars.length * row + 6;
+    const f = frame(host, { width, height, pad: { l: labelW, r: 56, t: 4, b: 2 } });
+    const max = Math.max(...bars.map((b) => b.value), 1e-9);
+    bars.forEach((b, i) => {
+      const y = 4 + i * row;
+      el("text", { x: labelW - 8, y: y + row / 2 + 4, "text-anchor": "end", class: "tick lbl" }, f.svg).textContent = b.label.length > 26 ? b.label.slice(0, 25) + "…" : b.label;
+      el("rect", { x: labelW, y: y + 4, width: Math.max(2, (f.iw * b.value) / max), height: row - 10, rx: 3, fill: b.color }, f.svg);
+      el("text", { x: labelW + Math.max(2, (f.iw * b.value) / max) + 6, y: y + row / 2 + 4, class: "tick" }, f.svg).textContent = valueFmt(b.value);
+    });
+  }
+  return { line, hbars, fmt, el };
+})();
+
+const $=(id)=>document.getElementById(id);
+const esc=(s)=>String(s).replace(/[&<>"']/g,(c)=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const TIERCOL=["#fb7185","#f59e0b","#ef4444"];
+let data=null, sel="naive", custom=null;
+const runs=()=>custom?[...data.runs,custom]:data.runs;
+const cur=()=>runs().find((r)=>r.policy===sel)||data.runs[0];
+function params(){return{fault:{capacity_factor:+$("cap").value/100,duration_s:+$("dur").value,start_s:60},client_rps:+$("rps").value}}
+["cap","dur","rps"].forEach((id)=>$(id).oninput=()=>{$("capv").textContent=$("cap").value+" %";$("durv").textContent=$("dur").value+" s";$("rpsv").textContent=$("rps").value+" rps"});
+async function run(){
+  const r=await fetch("/api/compare",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(params())});
+  data=await r.json(); custom=null; if(!data.runs.find((x)=>x.policy===sel))sel="naive"; render(); fillEditor(cur());
+}
+function verdict(r){return r.metastable?`<span class="verdict bad">METASTABLE · NEVER RECOVERS</span>`:`<span class="verdict good">RECOVERS IN ${r.recovery_s} S</span>`}
+function render(){
+  const r=cur(), tiers=r.tiers;
+  $("topo").innerHTML=`<div class="node"><b>client</b><small>${data.client_rps} rps</small></div>`+tiers.map((t,i)=>{
+    const e=r.edges[i]; const pol=`${e.retries}× retry · ${e.timeout_ms} ms${e.budget_ratio!=null?" · budget "+Math.round(e.budget_ratio*100)+"%":""}${e.breaker?" · breaker":""}`;
+    return `<div class="arrow"><span>${esc(pol)}</span></div><div class="node ${i===tiers.length-1?"fault":""}"><b>${esc(t)}</b><small>${i===tiers.length-1?`⚡ ${Math.round(data.fault.capacity_factor*100)} % capacity for ${data.fault.duration_s} s`:"peak "+r.amplification[i]+"× traffic"}</small></div>`}).join("");
+  $("cards").innerHTML=runs().map((x)=>`<div class="card ${x.policy===sel?"sel":""}" data-p="${x.policy}">
+    <h3>${esc(x.label)}</h3><p>${esc(x.help)}</p>${verdict(x)}
+    <div class="stats"><div><b style="color:${x.success_pct<80?"#ef4444":"#f6e9ea"}">${x.success_pct}%</b><span>success</span></div><div><b>${Math.max(...x.amplification)}×</b><span>peak load</span></div><div><b>${x.wasted_pct}%</b><span>wasted</span></div></div>
+    <div class="spark" id="sp-${x.policy}"></div></div>`).join("");
+  document.querySelectorAll(".card").forEach((c)=>c.onclick=()=>{sel=c.dataset.p;render()});
+  const f0=data.fault.start_s/0.5, f1=(data.fault.start_s+data.fault.duration_s)/0.5;
+  const band=[{from:f0,to:f1,color:"rgba(245,158,11,.16)"}];
+  runs().forEach((x)=>Charts.line($("sp-"+x.policy),{labels:x.series.t.map(()=>""),series:[{values:x.series.success,color:x.metastable?"#ef4444":"#34d399",width:1.5,area:true}],bands:band,yMin:0,yMax:100,width:300,height:70,pad:{l:4,r:4,t:4,b:4}}));
+  const best=data.runs.find((x)=>x.policy===data.best);
+  const labels=r.series.t.map((t)=>Math.round(t)+" s");
+  Charts.line($("succ"),{labels,series:[{values:best.series.success,color:"#6b5559",width:1.5},{values:r.series.success,color:"#ef4444",width:2.2,area:true}],bands:band,yMin:0,yMax:100,width:640,height:240,xTicks:8,yFmt:(v)=>v+"%"});
+  $("succsub").textContent=`${r.label}: ${r.success_pct}% overall · ${r.success_during_pct}% during the fault · ${r.success_after_pct}% after it ended`;
+  Charts.line($("load"),{labels,series:r.series.sent.map((s,i)=>({values:s,color:TIERCOL[i%3],width:1.6})),bands:band,yMin:0,width:640,height:240,xTicks:8,
+    thresholds:[{value:data.client_rps,color:"#a88d91",label:"client traffic"}]});
+  $("rpsl").textContent=data.client_rps;
+  $("loadleg").innerHTML=r.tiers.map((t,i)=>`<span><i style="background:${TIERCOL[i%3]}"></i>${esc(t)} · peak ${r.amplification[i]}×</span>`).join("");
+  $("pname").textContent=r.label;
+  $("find").innerHTML=r.findings.length?r.findings.map((f)=>`<li class="${f.kind==="RETRY_AMPLIFICATION"&&!r.metastable&&r.findings.length===1?"ok":""}"><b>${f.kind}</b>${esc(f.detail)}</li>`).join(""):`<li class="ok"><b>HEALTHY</b>No amplification, no wasted work, quick recovery.</li>`;
+  if(!r.metastable) $("find").innerHTML+=`<li class="ok"><b>RECOVERED</b>Back to 99 % success ${r.recovery_s} s after the fault ended.</li>`;
+}
+function fillEditor(r){
+  const names=["client",...r.tiers];
+  $("edit").innerHTML=r.edges.map((e,i)=>`<tr data-i="${i}"><td>${esc(names[i])} → ${esc(r.tiers[i])}</td>
+    <td><input type="number" data-k="timeout_ms" min="50" max="120000" value="${e.timeout_ms}"></td>
+    <td><input type="number" data-k="retries" min="0" max="10" value="${e.retries}"></td>
+    <td><input type="number" data-k="backoff_ms" min="0" max="60000" value="${e.backoff_ms}"></td>
+    <td><input type="checkbox" data-k="jitter" ${e.jitter?"checked":""}></td>
+    <td><input type="number" data-k="budget_ratio" min="0" max="10" step="0.05" placeholder="∞" value="${e.budget_ratio??""}"></td>
+    <td><input type="checkbox" data-k="breaker" ${e.breaker?"checked":""}></td></tr>`).join("");
+}
+$("copy").onclick=()=>fillEditor(cur());
+$("custom").onclick=async()=>{
+  const edges=[...document.querySelectorAll("#edit tr")].map((tr)=>{const o={};tr.querySelectorAll("input").forEach((inp)=>{const k=inp.dataset.k;o[k]=inp.type==="checkbox"?inp.checked:(inp.value===""?null:+inp.value)});return o});
+  const r=await fetch("/api/simulate",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({...params(),edges})});
+  const j=await r.json(); if(!r.ok){$("pname").textContent="Invalid policy: "+(typeof j.detail==="string"?j.detail:"check the numbers");return}
+  custom=j; sel="custom"; render();
+};
+$("run").onclick=run;
+run();
+</script>
+</body>
+</html>
